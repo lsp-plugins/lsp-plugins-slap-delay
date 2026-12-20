@@ -722,37 +722,46 @@ namespace lsp
 
         void slap_delay::sync_processors_state()
         {
-            for (size_t i=0; i<meta::slap_delay_metadata::MAX_PROCESSORS; ++i)
-            {
-                processor_t * const p = &vProcessors[i];
-                ProcessorAllocator * const a = vAllocators[i];
+            size_t changes;
 
-                // Check if we can analyze execution result
-                if (a->completed())
+            do
+            {
+                changes     = 0;
+
+                for (size_t i=0; i<meta::slap_delay_metadata::MAX_PROCESSORS; ++i)
                 {
-                    if (a->successful())
+                    processor_t * const p = &vProcessors[i];
+                    ProcessorAllocator * const a = vAllocators[i];
+
+                    // Check if we can analyze execution result
+                    if (a->completed())
                     {
-                        proc_state_t & state    = a->state();
-                        p->vDelay               = state.vProcessors;
-                        p->nChangeResp          = state.nChangeId;
-                        update_processor_state(p);
+                        if (a->successful())
+                        {
+                            proc_state_t & state    = a->state();
+                            p->vDelay               = state.vProcessors;
+                            p->nChangeResp          = state.nChangeId;
+                            update_processor_state(p);
+                        }
+
+                        a->reset();
+                        ++changes;
                     }
 
-                    a->reset();
-                }
+                    // Check if we can submit new job
+                    if ((p->nChangeReq != p->nChangeResp) && (a->idle()))
+                    {
+                        proc_state_t & state    = a->state();
+                        state.vProcessors       = release_ptr(p->vDelay);
+                        state.nLength           = (p->nMode != meta::slap_delay_metadata::OP_MODE_NONE) ? nDelayLength : 0;
+                        state.nSampleRate       = fSampleRate;
+                        state.nChangeId         = p->nChangeReq;
 
-                // Check if we can submit new job
-                if ((p->nChangeReq != p->nChangeResp) && (a->idle()))
-                {
-                    proc_state_t & state    = a->state();
-                    state.vProcessors       = release_ptr(p->vDelay);
-                    state.nLength           = (p->nMode != meta::slap_delay_metadata::OP_MODE_NONE) ? nDelayLength : 0;
-                    state.nSampleRate       = fSampleRate;
-                    state.nChangeId         = p->nChangeReq;
-
-                    pExecutor->submit(a);
+                        if (pExecutor->submit(a))
+                            ++changes;
+                    }
                 }
-            }
+            } while (changes > 0);
         }
 
         void slap_delay::process(size_t samples)
